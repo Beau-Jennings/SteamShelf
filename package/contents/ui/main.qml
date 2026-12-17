@@ -15,6 +15,8 @@ PlasmoidItem {
     property int shelfCapacity: Math.max (1, Math.floor((width - 38) / caseWidth))
     property int shelfCount: Math.max(1, Math.ceil(games.length / shelfCapacity))
     property int shelfRowHeight: 224
+    property bool shelfCollapsed: false
+    property int visibleShelfCount: shelfCollapsed ? 1 : shelfCount
 
     onShelfCapacityChanged: {
         console.log("Shelf capacity:", shelfCapacity)
@@ -146,6 +148,7 @@ PlasmoidItem {
                     required property var modelData
                     required property int index
                     property int shelfRow: Math.floor(index / root.shelfCapacity)
+                    visible: !root.shelfCollapsed || index < root.shelfCapacity
 
                     onShelfRowChanged: {
                         console.log(gameTitle, "Moved to shelf row", shelfRow)
@@ -185,7 +188,7 @@ PlasmoidItem {
             anchors.top: shelfTop.bottom
 
             width: 24
-            height: (root.shelfCount * root.shelfRowHeight) -24
+            height: (root.visibleShelfCount * root.shelfRowHeight) -24
             color: "#6b4423"
         }
 
@@ -204,8 +207,8 @@ PlasmoidItem {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
 
-                anchors.leftMargin: root.shelfCount > 1 ? 24 : 0
-                anchors.rightMargin: root.shelfCount > 1 ? 24 : 0
+                anchors.leftMargin: root.visibleShelfCount > 1 ? 24 : 0
+                anchors.rightMargin: root.visibleShelfCount > 1 ? 24 : 0
 
                 height: 5
                 color: "#3f2815"
@@ -213,7 +216,7 @@ PlasmoidItem {
         }
 
         Repeater {
-            model: Math.max(0, root.shelfCount - 1)
+            model: Math.max(0, root.visibleShelfCount - 1)
 
             Rectangle {
                 required property int index
@@ -231,8 +234,8 @@ PlasmoidItem {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
 
-                    anchors.leftMargin: index < root.shelfCount - 2 ? 24 : 0
-                    anchors.rightMargin: index < root.shelfCount - 2 ? 24 : 0
+                    anchors.leftMargin: index < root.visibleShelfCount - 2 ? 24 : 0
+                    anchors.rightMargin: index < root.visibleShelfCount - 2 ? 24 : 0
 
                     height: 5
                     color: "#3f2815"
@@ -256,7 +259,7 @@ PlasmoidItem {
             
             
             y: shelf.y
-                + ((root.shelfCount - 1) * root.shelfRowHeight)
+                + ((root.visibleShelfCount - 1) * root.shelfRowHeight)
                 + shelf.height
                 + 8
             anchors.horizontalCenter: parent.horizontalCenter
@@ -266,6 +269,35 @@ PlasmoidItem {
             font.pixelSize: 16
             font.bold: true
             opacity: 0
+        }
+
+        Image {
+            id: shelfToggle
+            opacity: toggleMouseArea.containsMouse? 1.0 : 0.4
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: gameTitleText.y + gameTitleText.height +8
+
+            width: 24
+            height: 24
+
+            source: root.shelfCollapsed
+                ? "../images/expand.svg"
+                : "../images/collapse.svg"
+
+            sourceSize.width: 24
+            sourceSize.height: 24
+
+            MouseArea {
+                id:toggleMouseArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+   
+                onClicked: {
+                    root.shelfCollapsed = !root.shelfCollapsed
+                }
+            }
         }
 
         SequentialAnimation {
@@ -291,7 +323,7 @@ PlasmoidItem {
             NumberAnimation {
                 target: gameTitleText
                 property: "opacity"
-                to: (root.hoveredGameTitle !== "" || root.hoveredGameTitle !== "") ? 1 : 0
+                to: (root.hoveredGameTitle !== "" || root.launchingGameTitle !== "") ? 1 : 0
                 duration: 200
             }
         }
