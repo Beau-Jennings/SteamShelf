@@ -3,11 +3,79 @@ import struct
 
 
 APPINFO_MAGIC_V41 = 0x07564429
+APPINFO_MAGIC_V42 = 0x0756442A
 
+def get_appinfo_shard(appid):
+    h = int(appid) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
+    h ^= h >> 16
 
-def read_string_table(data, offset):
-    string_count = struct.unpack_from("<I", data, offset)[0]
-    position = offset + 4
+    return h & 0xFF
+
+def read_v42_header(data):
+    (
+        magic,
+        universe,
+        shard_index,
+        shard_count,
+        app_count,
+        index_size,
+        string_count,
+        string_table_size,
+        data_size,
+        index_crc,
+        header_crc
+    ) = struct.unpack_from("<11I", data, 0)
+
+    if magic != APPINFO_MAGIC_V42:
+        raise RuntimeError(
+            f"Unsupported shard format: {hex(magic)}"
+        )
+
+    return {
+        "shard_index": shard_index,
+        "shard_count": shard_count,
+        "app_count": app_count,
+        "index_size": index_size,
+        "string_count": string_count,
+        "string_table_size": string_table_size,
+        "data_size": data_size,
+        "index_offset": 44,
+        "string_table_offset": 44 + index_size,
+        "data_offset": 44 + index_size + string_table_size
+    }
+
+def read_v42_index(data, header):
+    entries = {}
+
+    position = header["index_offset"]
+    data_position = header["data_offset"]
+
+    for _ in range(header["app_count"]):
+        appid, flags, segment_size, remainder_size = (
+            struct.unpack_from("<4I", data, position)
+        )
+
+        entries[appid] = {
+            "offset": data_position + 20,
+            "size": segment_size - 20
+        }
+
+        position += 16 + remainder_size
+        data_position += segment_size
+
+    return entries
+
+def read_string_table(data, offset, string_count=None):
+    if string_count is None:
+        string_count = struct.unpack_from("<I", data, offset)[0]
+        position = offset + 4
+    else:
+        position = offset
+
     strings = []
 
     for _ in range(string_count):
@@ -131,6 +199,16 @@ def parse_object(data, position, strings):
 class AppInfoParser:
     def __init__(self, appinfo_file):
         self.appinfo_file = Path(appinfo_file)
+        self.shard_directory = self.appinfo_file.parent / "appinfo"
+        self.shard_cache = {}
+
+        if self.shard_directory.is_dir() and any(
+            self.shard_directory.glob("appinfo_*.vdf")
+        ):
+            self.version = 42
+            return
+
+        self.version = 41
 
         with self.appinfo_file.open("rb") as file:
             self.data = file.read()
@@ -153,7 +231,55 @@ class AppInfoParser:
             self.string_table_offset
         )
 
+    def load_v42_shard(self, shard_file):
+        data = Path(shard_file).read_bytes()
+
+        header = read_v42_header(data)
+        entries = read_v42_index(data, header)
+
+        strings = read_string_table(
+            data,
+            header["string_table_offset"],
+            header["string_count"]
+        )
+
+        return {
+            "data": data,
+            "entries": entries,
+            "strings": strings
+        }
+
     def get_app(self, target_appid):
+        if self.version == 42:
+            shard_id = get_appinfo_shard(target_appid)
+
+            if shard_id not in self.shard_cache:
+                shard_file = (
+                    self.shard_directory
+                    / f"appinfo_{shard_id:02x}.vdf"
+                )
+
+                if not shard_file.is_file():
+                    return None
+
+                self.shard_cache[shard_id] = (
+                    self.load_v42_shard(shard_file)
+                )
+
+            shard = self.shard_cache[shard_id]
+            entry = shard["entries"].get(target_appid)
+
+            if entry is None:
+                return None
+
+            app_data, _ = parse_object(
+                shard["data"],
+                entry["offset"],
+                shard["strings"]
+            )
+
+            return app_data.get("appinfo")
+
         app_position = 16
 
         while app_position < self.string_table_offset:
